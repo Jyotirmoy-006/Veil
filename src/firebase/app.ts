@@ -1,5 +1,5 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 import { isFirebaseConfigured, loadFirebaseEnv } from '../lib/env';
 
 declare global {
@@ -18,7 +18,7 @@ let cachedServices: FirebaseServices | null = null;
 
 /**
  * Initializes the Firebase app and App Check.
- * Uses ReCaptchaV3Provider in all environments; in local dev only,
+ * Uses ReCaptchaEnterpriseProvider in all environments; in local dev only,
  * sets FIREBASE_APPCHECK_DEBUG_TOKEN when VITE_APP_CHECK_DEBUG_TOKEN is enabled.
  */
 export function initFirebase(): FirebaseServices {
@@ -52,7 +52,7 @@ export function initFirebase(): FirebaseServices {
 
   if (env.recaptchaSiteKey.length > 0 && !env.recaptchaSiteKey.startsWith('your-')) {
     appCheck = initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(env.recaptchaSiteKey),
+      provider: new ReCaptchaEnterpriseProvider(env.recaptchaSiteKey),
       isTokenAutoRefreshEnabled: true,
     });
     if (appCheckStatus !== 'debug') {

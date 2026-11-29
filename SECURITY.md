@@ -10,4 +10,4 @@ If you discover a security or privacy vulnerability in Veil (such as a PII redac
 - **On-device first:** When Chrome Gemini Nano is available and input fits within `maxOnDeviceChars`, 0 bytes leave the device.
 - **Consent-gated cloud fallback:** Cloud inference (`ONLY_IN_CLOUD`) is blocked by a capability token (`CloudConsentToken`) unless the user explicitly inspects the redacted payload and clicks "Send redacted text".
 - **Prompt injection mitigation:** Untrusted document text is delimited inside `<UNTRUSTED_DOCUMENT>` tags; model output is strictly validated against a JSON schema and rendered solely as text (no `innerHTML` / `dangerouslySetInnerHTML`, enforced by ESLint).
-- **Platform protections:** Firebase App Check (reCAPTCHA v3), strict CSP in `vercel.json` (no `'unsafe-inline'` or `'unsafe-eval'`), clamped Remote Config parameters, and per-user `firestore.rules` with key/type/size validation.
+- **Platform protections:** Firebase App Check (reCAPTCHA Enterprise), strict CSP in `vercel.json` (no `'unsafe-inline'` or `'unsafe-eval'`), clamped Remote Config parameters, and per-user `firestore.rules` with key/type/size validation.

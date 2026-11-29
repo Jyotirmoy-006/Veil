@@ -32,3 +32,6 @@ video-work/
 *.wav
 *.mp3
 !docs/video/**
+
+.vercel
+.env*

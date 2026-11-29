@@ -86,17 +86,17 @@ sequenceDiagram
 
 ## Security
 
-- **Firebase App Check (`src/firebase/app.ts`):** Enforced on all cloud Firebase calls using `ReCaptchaV3Provider` in production; debug tokens are strictly gated behind `import.meta.env.DEV`.
+- **Firebase App Check (`src/firebase/app.ts`):** Enforced on all cloud Firebase calls using `ReCaptchaEnterpriseProvider` in production; debug tokens are strictly gated behind `import.meta.env.DEV`.
 - **Content Security Policy (`vercel.json`):** Zero `'unsafe-inline'` or `'unsafe-eval'`:
   - `default-src 'self'` — Restricts unspecified resources to same-origin.
-  - `script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/` — App bundle + reCAPTCHA v3 scripts.
+  - `script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/` — App bundle + reCAPTCHA Enterprise scripts.
   - `style-src 'self'` — Bundled CSS only (no inline `style=` attributes).
   - `img-src 'self' data: https://www.gstatic.com/recaptcha/` — Local SVG/data URIs and reCAPTCHA badge.
   - `font-src 'self'` — Same-origin fonts only.
   - `worker-src 'self'` — Locally bundled `pdfjs-dist` worker and PWA Service Worker (`/sw.js`).
   - `manifest-src 'self'` — Local PWA manifest (`/manifest.webmanifest`).
-  - `connect-src 'self' https://firebase.googleapis.com https://firebaseinstallations.googleapis.com https://firebaseappcheck.googleapis.com https://content-firebaseappcheck.googleapis.com https://firebaseremoteconfig.googleapis.com https://firebasevertexai.googleapis.com https://generativelanguage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.google.com/recaptcha/` — Firebase core, App Check, Remote Config, AI Logic, Auth, Firestore, and reCAPTCHA endpoints.
-  - `frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/` — reCAPTCHA v3 verification iframe.
+  - `connect-src 'self' https://firebase.googleapis.com https://firebaseinstallations.googleapis.com https://firebaseappcheck.googleapis.com https://content-firebaseappcheck.googleapis.com https://recaptchaenterprise.googleapis.com https://firebaseremoteconfig.googleapis.com https://firebasevertexai.googleapis.com https://generativelanguage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.google.com/recaptcha/` — Firebase core, App Check, reCAPTCHA Enterprise, Remote Config, AI Logic, Auth, Firestore, and reCAPTCHA endpoints.
+  - `frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/` — reCAPTCHA Enterprise verification iframe.
   - `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`.
 - **Prompt injection & XSS defense:** Untrusted text is wrapped in `<UNTRUSTED_DOCUMENT>` tags (`src/ai/prompts.ts`); model output is rendered strictly as text (ESLint forbids `innerHTML`, `outerHTML`, and `dangerouslySetInnerHTML`).
 - **Remote Config clamping (`src/firebase/remoteConfig.ts`):** Thresholds are clamped to `[1000, 20000]` (on-device) and `[1000, 200000]` (cloud), models are checked against `ALLOWED_CLOUD_MODELS`, and Remote Config can never disable redaction or the consent gate.
@@ -110,7 +110,7 @@ sequenceDiagram
 | Product                   | Purpose                                              | File Path                                                                        |
 | ------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Firebase App              | Core initialization from `VITE_FIREBASE_*`           | [src/firebase/app.ts](src/firebase/app.ts)                                       |
-| Firebase App Check        | `ReCaptchaV3Provider` attestation                    | [src/firebase/app.ts](src/firebase/app.ts)                                       |
+| Firebase App Check        | `ReCaptchaEnterpriseProvider` attestation            | [src/firebase/app.ts](src/firebase/app.ts)                                       |
 | Firebase AI Logic         | Hybrid `ONLY_ON_DEVICE` / `ONLY_IN_CLOUD` streaming  | [src/ai/client.ts](src/ai/client.ts)                                             |
 | Firebase Remote Config    | Lazy-loaded thresholds, model allowlist, kill switch | [src/firebase/remoteConfig.ts](src/firebase/remoteConfig.ts)                     |
 | Firebase Auth (Anonymous) | Lazy-loaded opt-in sync identity                     | [src/firebase/sync.ts](src/firebase/sync.ts)                                     |
@@ -122,7 +122,7 @@ sequenceDiagram
 
 1. Install dependencies: `npm ci`
 2. Copy `.env.example` to `.env.local` and fill in `VITE_FIREBASE_*` and `VITE_RECAPTCHA_SITE_KEY`. (Firebase web config is public; App Check, Firestore rules, and domain restrictions enforce security.)
-3. In **Firebase Console**: enable **Firebase AI Logic** (Gemini Developer API), **App Check** (reCAPTCHA v3), **Anonymous Auth** (if using opt-in sync), and **Firestore** (deploy `firestore.rules` via `npx firebase-tools deploy --only firestore:rules` or paste in Console).
+3. In **Firebase Console**: enable **Firebase AI Logic** (Gemini Developer API), **App Check** (reCAPTCHA Enterprise), **Anonymous Auth** (if using opt-in sync), and **Firestore** (deploy `firestore.rules` via `npx firebase-tools deploy --only firestore:rules` or paste in Console).
 4. Optional **Remote Config** JSON template:
    ```json
    {
@@ -139,7 +139,7 @@ sequenceDiagram
 
 1. Framework Preset: **Vite** | Build Command: `npm run build` | Output Directory: `dist`.
 2. Add `VITE_FIREBASE_*` and `VITE_RECAPTCHA_SITE_KEY` in Vercel Environment Variables (never set `VITE_APP_CHECK_DEBUG_TOKEN` in production).
-3. Add your `*.vercel.app` domain(s) to Firebase Auth Authorized Domains, reCAPTCHA Admin Console Domains, and Google Cloud Browser API Key HTTP referrers.
+3. Add your `*.vercel.app` domain(s) to Firebase Auth Authorized Domains, reCAPTCHA Enterprise allowed domains (Google Cloud Console), and Google Cloud Browser API Key HTTP referrers.
 
 ---
 
