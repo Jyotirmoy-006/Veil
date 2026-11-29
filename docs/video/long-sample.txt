@@ -1,0 +1,45 @@
+SYNTHETIC PERSONAL LOAN & MORTGAGE DISCLOSURE (ALL DATA IS FAKE)
+Agreement Reference: LN-2026-884120
+Agreement Date: 15/11/2026
+Borrower: Priya Nair
+Co-Borrower: Rohan Kulkarni
+DOB: 12/08/1991
+PAN: ABCDE1234F
+Aadhaar: 9999 1111 2221
+Email: priya.nair@example.org
+Phone: +91 98765 43210
+Residential Address: 42 Residency Road, Indiranagar, Bengaluru 560038
+Disbursement Account No: 12345678901234
+IFSC: HDFC0001234
+UPI Repayment ID: priyanair@okhdfcbank
+
+SECTION 1: FACILITY SUMMARY AND REPAYMENT SCHEDULE
+1.1 Principal Sanctioned Amount: Rs. 14,50,000 (Fourteen Lakh Fifty Thousand Rupees only).
+1.2 Repayment Tenure: 60 monthly installments (EMI 32450) commencing on 05/12/2026 and concluding on 05/11/2031.
+1.3 Interest Rate Structure: Floating rate linked to the External Benchmark Lending Rate (EBLR) at 8.50% plus a fixed credit spread of 3.25%, yielding an effective initial interest rate of 11.75% per annum compounded monthly.
+1.4 Benchmark Reset Clause: The lender may reset the EBLR every calendar quarter on 1 January, 1 April, 1 July, and 1 October. Any upward revision in EBLR increases either the monthly EMI or extends the loan tenure up to a maximum of 72 months at the lender's discretion unless the borrower elects in writing within 15 days to prepay the differential principal.
+1.5 Processing and Administrative Charges: A non-refundable processing fee of 1.50% of the sanctioned principal (Rs. 21,750) plus applicable GST shall be deducted upfront from the disbursement proceeds. Stamp duty, CERSAI registration charges, and legal verification fees are borne solely by the borrower.
+
+SECTION 2: PREPAYMENT, FORECLOSURE, AND PENAL PROVISIONS
+2.1 Lock-In Period: No full foreclosure is permitted during the initial 12 months from the date of first disbursement.
+2.2 Prepayment Penalty: Any part-prepayment exceeding 25% of the outstanding principal in a financial year, or full foreclosure after the lock-in period within the first 36 months, attracts a foreclosure charge of 4.00% plus GST on the prepaid principal amount.
+2.3 Late Payment and Penal Interest: Any EMI not realized on the due date (5th of each month) triggers a flat bounce charge of Rs. 750 per presentation failure plus additional penal charges of 2.00% per month (24% annualized) on the overdue installment amount for the duration of default.
+2.4 Cross-Default Trigger: Default by the Borrower or Co-Borrower on any other credit facility, credit card, or guarantee with the Lender or any third-party financial institution constitutes an Event of Default under this Agreement, entitling the Lender to accelerate the entire outstanding balance immediately.
+
+SECTION 3: SECURITY, NACH MANDATE, AND INSURANCE BUNDLING
+3.1 Electronic Mandate: The Borrower maintains an active NACH / e-Mandate on Account No: 12345678901234 (IFSC: HDFC0001234). Revoking or altering this mandate without prior 30-day written consent and substitution of an approved repayment instrument constitutes a material breach.
+3.2 Credit Shield Insurance: The Borrower has been enrolled in a group credit-life insurance policy at a single premium of Rs. 48,500 financed as part of the loan amount. Note that this policy is optional under RBI guidelines, and the borrower has a 30-day free-look period from policy issuance to cancel for a full refund.
+3.3 Collateral Valuation and Inspection: The Lender reserves the right to conduct annual asset or income re-verification at the Borrower's expense if credit bureau scores drop by more than 50 points during the tenure.
+
+SECTION 4: PRIVACY, CREDIT BUREAU REPORTING, AND DISPUTE RESOLUTION
+4.1 Credit Reporting: Repayment history, delays exceeding 3 days, and restructuring events are reported monthly to CIBIL, Experian, Equifax, and CRIF High Mark.
+4.2 Arbitration Venue: All disputes arising out of or in connection with this Agreement shall be referred to a sole arbitrator appointed by the Lender, with the seat of arbitration in Mumbai, Maharashtra, and proceedings conducted in English.
+4.3 Notice Delivery: Formal notices sent to priya.nair@example.org or +91 98765 43210 or 42 Residency Road, Bengaluru 560038 are deemed delivered 48 hours after dispatch.
+
+SECTION 5: KEY BORROWER CHECKLIST AND SUMMARY NOTES
+5.1 Verify whether the 4.00% foreclosure fee applies to floating-rate individual loans, as RBI guidelines restrict foreclosure penalties on certain floating-rate personal/housing facilities.
+5.2 Confirm whether the Rs. 48,500 credit-shield insurance premium is mandatory or optional, and exercise the 30-day free-look cancellation if separate term coverage already exists.
+5.3 Check the EBLR quarterly reset notice window (15 days) and clarify whether tenure extension or EMI increase is the default option on rate hikes.
+5.4 Confirm total effective APR including the 1.50% upfront processing fee, stamp duty, and bundled insurance before signing the final disbursement voucher.
+5.5 Ensure NACH mandate date aligns with salary credit date (5th of month) to avoid Rs. 750 bounce fees and 24% annualized penal interest.
+5.6 Retain copies of all signed schedules, sanction letters, and fee receipts for independent verification and tax/accounting records.

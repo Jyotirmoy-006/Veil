@@ -1,0 +1,73 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny all access by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidExplanation(exp) {
+      return exp is map
+        && exp.keys().hasOnly([
+          'documentType',
+          'plainSummary',
+          'keyPoints',
+          'redFlags',
+          'glossary',
+          'questionsToAsk',
+          'limitations'
+        ])
+        && exp.keys().hasAll([
+          'documentType',
+          'plainSummary',
+          'keyPoints',
+          'redFlags',
+          'glossary',
+          'questionsToAsk',
+          'limitations'
+        ])
+        && exp.documentType is string && exp.documentType.size() > 0 && exp.documentType.size() <= 120
+        && exp.plainSummary is string && exp.plainSummary.size() > 0 && exp.plainSummary.size() <= 10000
+        && exp.keyPoints is list && exp.keyPoints.size() <= 50
+        && exp.redFlags is list && exp.redFlags.size() <= 50
+        && exp.glossary is list && exp.glossary.size() <= 50
+        && exp.questionsToAsk is list && exp.questionsToAsk.size() <= 50
+        && exp.limitations is list && exp.limitations.size() <= 20;
+    }
+
+    function isValidExplanationRecord(data) {
+      return data.keys().hasOnly([
+        'createdAt',
+        'documentType',
+        'explanation',
+        'entityCounts',
+        'route',
+        'promptVersion'
+      ])
+      && data.keys().hasAll([
+        'createdAt',
+        'documentType',
+        'explanation',
+        'entityCounts',
+        'route',
+        'promptVersion'
+      ])
+      && data.createdAt is timestamp
+      && data.documentType is string && data.documentType.size() > 0 && data.documentType.size() <= 120
+      && data.route in ['on_device', 'cloud']
+      && data.promptVersion is string && data.promptVersion.size() > 0 && data.promptVersion.size() <= 32
+      && data.entityCounts is map && data.entityCounts.keys().size() <= 20
+      && isValidExplanation(data.explanation);
+    }
+
+    // Scoped strictly to the authenticated user's own subcollection.
+    match /users/{userId}/explanations/{docId} {
+      allow get, list, delete: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && isValidExplanationRecord(request.resource.data);
+      allow update: if false;
+    }
+  }
+}
