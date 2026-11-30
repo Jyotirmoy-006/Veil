@@ -124,7 +124,6 @@ export function RedactionPreview(props: RedactionPreviewProps): JSX.Element {
           <div class="pane-label">Original (stays on device)</div>
           <div
             class="preview-box"
-            tabIndex={0}
             role="region"
             aria-label="Original document with PII highlighted"
           >
@@ -148,7 +147,6 @@ export function RedactionPreview(props: RedactionPreviewProps): JSX.Element {
           <div class="pane-label">Redacted (eligible for model)</div>
           <div
             class="preview-box preview-box-redacted"
-            tabIndex={0}
             role="region"
             aria-label="Redacted document text"
           >

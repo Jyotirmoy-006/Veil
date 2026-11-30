@@ -759,7 +759,7 @@ export function App(): JSX.Element {
             </label>
           </div>
 
-          <label for="doc-input" class="field-label">
+          <label htmlFor="doc-input" class="field-label">
             Document text
           </label>
           <textarea

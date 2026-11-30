@@ -70,7 +70,7 @@ export function DebugSmokeTest(): JSX.Element {
       </header>
 
       <section class="card">
-        <label for="debug-prompt" class="field-label">
+        <label htmlFor="debug-prompt" class="field-label">
           Prompt
         </label>
         <textarea

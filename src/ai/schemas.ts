@@ -109,8 +109,14 @@ export const FIREBASE_EXPLANATION_SCHEMA = Schema.object({
 
 function stripCodeFences(raw: string): string {
   const trimmed = raw.trim();
-  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  return fenceMatch?.[1] ? fenceMatch[1].trim() : trimmed;
+  if (!trimmed.startsWith('```') || !trimmed.endsWith('```')) {
+    return trimmed;
+  }
+  const firstNewline = trimmed.indexOf('\n');
+  if (firstNewline === -1) {
+    return trimmed;
+  }
+  return trimmed.slice(firstNewline + 1, -3).trim();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

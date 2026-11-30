@@ -89,9 +89,7 @@ export function ConsentModal(props: ConsentModalProps): JSX.Element {
         </div>
 
         <div class="pane-label">Exact payload to send to Cloud Gemini</div>
-        <pre class="consent-payload" tabIndex={0}>
-          {prepared.effectiveText}
-        </pre>
+        <pre class="consent-payload">{prepared.effectiveText}</pre>
 
         <div class="modal-actions">
           <button type="button" class="btn-primary" onClick={onApprove}>

@@ -8,8 +8,17 @@ const require = createRequire(resolve(REPO_ROOT, 'package.json'));
 const { chromium } = require('playwright-core');
 
 function extractMermaidFromReadme(readmeText) {
-  const match = /```mermaid\s*([\s\S]*?)```/.exec(readmeText);
-  return match?.[1]?.trim() || 'flowchart LR\n  Input --> Redact --> Route';
+  const marker = '```mermaid';
+  const start = readmeText.indexOf(marker);
+  if (start === -1) {
+    return 'flowchart LR\n  Input --> Redact --> Route';
+  }
+  const bodyStart = start + marker.length;
+  const end = readmeText.indexOf('```', bodyStart);
+  if (end === -1) {
+    return 'flowchart LR\n  Input --> Redact --> Route';
+  }
+  return readmeText.slice(bodyStart, end).trim() || 'flowchart LR\n  Input --> Redact --> Route';
 }
 
 function captureCoverageSummary() {
@@ -65,7 +74,7 @@ export async function renderArtifactCards() {
           <h2>Firebase Products & Rules</h2>
           <ul>
             <li><strong>Firebase AI Logic</strong>: Hybrid ONLY_ON_DEVICE / ONLY_IN_CLOUD</li>
-            <li><strong>App Check</strong>: ReCaptchaV3Provider on all cloud calls</li>
+            <li><strong>App Check</strong>: ReCaptchaEnterpriseProvider on all cloud calls</li>
             <li><strong>Remote Config</strong>: Clamped limits + cloud kill switch</li>
             <li><strong>Anonymous Auth & Firestore</strong>: Opt-in placeholder-only history</li>
           </ul>
@@ -118,6 +127,38 @@ export async function renderArtifactCards() {
     </html>
   `);
   await page.screenshot({ path: resolve(ARTIFACTS_DIR, 'scene-07-close.png') });
+
+  // 1280x720 Thumbnail (cream/green, Veil logo mark + one-line value proposition, no blue)
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setContent(`
+    <!doctype html>
+    <html>
+    <head>
+      <style>
+        body {
+          margin: 0; width: 1280px; height: 720px; background: #F6F1E3; color: #14261C;
+          font-family: system-ui, -apple-system, sans-serif;
+          display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+          text-align: center; padding: 48px; box-sizing: border-box;
+        }
+        .logo svg { width: 112px; height: 112px; }
+        h1 { margin: 0; font-family: Georgia, serif; font-size: 72px; color: #1F5D3A; letter-spacing: -0.02em; }
+        p { margin: 0; font-size: 30px; color: #14261C; max-width: 920px; line-height: 1.35; }
+        .pill {
+          background: #E4ECD9; color: #1F5D3A; border: 2px solid #C8D8B8;
+          padding: 10px 24px; border-radius: 999px; font-weight: 700; font-size: 20px;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="logo">${iconSvg}</div>
+      <h1>Veil</h1>
+      <p>Understand any sensitive document without handing over your private data.</p>
+      <div class="pill">Local PII Redaction · Gemini Nano · Consent-Gated Cloud</div>
+    </body>
+    </html>
+  `);
+  await page.screenshot({ path: resolve(REPO_ROOT, 'docs/video/thumbnail.png') });
 
   await browser.close();
   console.log('Rendered Engineering and End artifact cards.');

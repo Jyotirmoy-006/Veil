@@ -165,9 +165,7 @@ export function PrivacyReceiptTab({ receipt, syncEnabled }: PrivacyReceiptTabPro
         {receipt.redactedPayloadSent === null ? (
           <p class="muted-text">None — 100% of inference ran locally on your device.</p>
         ) : (
-          <pre class="consent-payload" tabIndex={0}>
-            {receipt.redactedPayloadSent}
-          </pre>
+          <pre class="consent-payload">{receipt.redactedPayloadSent}</pre>
         )}
       </div>
 
