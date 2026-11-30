@@ -21,12 +21,15 @@ export function PrivacyReceiptSummary({
   onViewFullReceipt,
 }: PrivacyReceiptSummaryProps): JSX.Element {
   const isLocal = receipt.route === 'on_device';
+  const isFailed = receipt.status === 'failed';
   const maskedCount = receipt.stats.totalOccurrences;
   const itemWord = maskedCount === 1 ? 'item' : 'items';
 
-  const summary = isLocal
-    ? `Ran on Gemini Nano · 0 bytes left your device · ${String(maskedCount)} ${itemWord} masked`
-    : `Ran in the cloud on redacted text · ${formatBytesLabel(receipt.bytesSent)} sent · ${String(maskedCount)} ${itemWord} masked`;
+  const summary = isFailed
+    ? `${isLocal ? 'On-device' : 'Cloud'} run failed or timed out · 0 bytes left your device · ${String(maskedCount)} ${itemWord} masked`
+    : isLocal
+      ? `Ran on Gemini Nano · 0 bytes left your device · ${String(maskedCount)} ${itemWord} masked`
+      : `Ran in the cloud on redacted text · ${formatBytesLabel(receipt.bytesSent)} sent · ${String(maskedCount)} ${itemWord} masked`;
 
   return (
     <div

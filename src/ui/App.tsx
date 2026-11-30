@@ -25,7 +25,12 @@ import {
 } from '../firebase/sync';
 import { extractTextFromPdf, PdfExtractionError } from '../lib/pdf';
 import { SAMPLE_DOCUMENTS } from '../lib/samples';
-import { prepareRedaction, runExplanationPipeline } from '../pipeline/explain';
+import {
+  buildFailureReceipt,
+  prepareRedaction,
+  runExplanationPipeline,
+  type PhaseTimingsMs,
+} from '../pipeline/explain';
 import { MAX_INPUT_LENGTH, RedactionError, summarizePrivacyStats } from '../redaction';
 import {
   clearVeilSession,
@@ -138,6 +143,7 @@ export function App(): JSX.Element {
         prepared,
         unredactedPlaceholders: unredacted,
         redactionError: null,
+        failureReceipt: null,
         errorMessage: null,
       });
       setLastBlockedDecision(null);
@@ -240,12 +246,15 @@ export function App(): JSX.Element {
     const runStart = performance.now();
     const firstTokenTimeoutMs = current.remoteConfig.firstTokenTimeoutMs;
     const stepTimeoutMs = current.remoteConfig.stepTimeoutMs;
+    let latestTimings: PhaseTimingsMs | undefined;
 
     setVeilState({
       isGenerating: true,
       inferencePhase: 'preparing model',
       elapsedMs: 0,
       streamingText: '',
+      result: null,
+      failureReceipt: null,
       errorMessage: null,
       pendingConsentDecision: null,
     });
@@ -266,6 +275,17 @@ export function App(): JSX.Element {
             isGenerating: false,
             inferencePhase: null,
             streamingText: '',
+            failureReceipt: current.prepared
+              ? buildFailureReceipt({
+                  prepared: current.prepared,
+                  routingDecision: decision,
+                  configSource: current.remoteConfig.source,
+                  promptVersion: current.remoteConfig.promptVersion,
+                  latencyMs: Math.round(performance.now() - runStart),
+                  phaseTimingsMs: latestTimings,
+                  cloudModelName: current.remoteConfig.cloudModel,
+                })
+              : null,
             errorMessage: 'Inference timed out. You can retry or switch to cloud on redacted text.',
           });
         }
@@ -293,6 +313,11 @@ export function App(): JSX.Element {
         onStreamChunk: (accumulated) => {
           if (activeRunIdRef.current === runId) {
             setVeilState({ streamingText: accumulated });
+          }
+        },
+        onTimings: (timings) => {
+          if (activeRunIdRef.current === runId) {
+            latestTimings = timings;
           }
         },
       });
@@ -340,6 +365,16 @@ export function App(): JSX.Element {
         isGenerating: false,
         inferencePhase: null,
         streamingText: '',
+        result: null,
+        failureReceipt: buildFailureReceipt({
+          prepared: current.prepared,
+          routingDecision: decision,
+          configSource: current.remoteConfig.source,
+          promptVersion: current.remoteConfig.promptVersion,
+          latencyMs: Math.round(performance.now() - runStart),
+          phaseTimingsMs: latestTimings,
+          cloudModelName: current.remoteConfig.cloudModel,
+        }),
         errorMessage: message,
       });
     } finally {
@@ -411,6 +446,15 @@ export function App(): JSX.Element {
   const handleTruncateAndRetry = (): void => {
     const truncated = state.rawText.slice(0, state.remoteConfig.maxOnDeviceChars);
     updateDocumentText(truncated);
+  };
+
+  const handleTryShorterExcerpt = (): void => {
+    const targetLen =
+      state.rawText.length > 200
+        ? Math.min(state.remoteConfig.maxOnDeviceChars, Math.floor(state.rawText.length / 2))
+        : state.rawText.length;
+    updateDocumentText(state.rawText.slice(0, targetLen));
+    document.getElementById('doc-input')?.focus();
   };
 
   const handleToggleSync = (enabled: boolean): void => {
@@ -769,6 +813,7 @@ export function App(): JSX.Element {
           streamingText={state.streamingText}
           errorMessage={state.errorMessage}
           result={state.result}
+          failureReceipt={state.failureReceipt}
           vault={state.prepared?.effectiveVault ?? new Map()}
           showRealValues={state.showRealValues}
           activeTab={state.activeTab}
@@ -785,6 +830,7 @@ export function App(): JSX.Element {
           onRequestCloudDetails={handleRequestCloudDetails}
           canTruncate={lastBlockedDecision?.canTruncateOrSplit ?? false}
           onTruncateAndRetry={handleTruncateAndRetry}
+          onTryShorterExcerpt={handleTryShorterExcerpt}
           syncEnabled={state.syncEnabled}
           neverLeaveDevice={state.neverLeaveDevice}
           isOnline={state.isOnline}

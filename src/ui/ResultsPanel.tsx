@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import type { SyncedExplanationRecord } from '../firebase/sync';
-import type { InferencePhase, PipelineOutput } from '../pipeline/explain';
+import type { InferencePhase, PipelineOutput, PrivacyReceipt } from '../pipeline/explain';
 import { rehydrate } from '../redaction';
 import type { ResultTab } from '../state/store';
 import { HistoryTab } from './HistoryTab';
@@ -15,6 +15,7 @@ interface ResultsPanelProps {
   readonly streamingText: string;
   readonly errorMessage: string | null;
   readonly result: PipelineOutput | null;
+  readonly failureReceipt?: PrivacyReceipt | null;
   readonly vault: ReadonlyMap<string, string>;
   readonly showRealValues: boolean;
   readonly activeTab: ResultTab;
@@ -24,6 +25,7 @@ interface ResultsPanelProps {
   readonly onRetryRun: () => void;
   readonly onRequestCloudDetails: () => void;
   readonly onTruncateAndRetry?: () => void;
+  readonly onTryShorterExcerpt?: () => void;
   readonly canTruncate?: boolean;
   readonly syncEnabled: boolean;
   readonly neverLeaveDevice: boolean;
@@ -95,6 +97,9 @@ export function ResultsPanel(props: ResultsPanelProps): JSX.Element {
     result?.explanation.documentType.toLowerCase().includes('medical') ||
     result?.explanation.documentType.toLowerCase().includes('health');
 
+  const activeReceipt =
+    result?.receipt ?? (!isGenerating && errorMessage ? (props.failureReceipt ?? null) : null);
+
   return (
     <section id="results-section" class="card results-card" aria-label="Explanation results">
       <div class="results-header-row">
@@ -152,9 +157,9 @@ export function ResultsPanel(props: ResultsPanelProps): JSX.Element {
         ))}
       </div>
 
-      {result && !isGenerating && (
+      {activeReceipt && !isGenerating && (
         <PrivacyReceiptSummary
-          receipt={result.receipt}
+          receipt={activeReceipt}
           onViewFullReceipt={() => {
             onSelectTab('receipt');
           }}
@@ -182,15 +187,43 @@ export function ResultsPanel(props: ResultsPanelProps): JSX.Element {
         <div class="error-box" role="alert">
           <p>{errorMessage}</p>
           <div class="status-actions">
+            {!props.neverLeaveDevice &&
+              props.isOnline &&
+              props.failureReceipt?.route === 'on_device' && (
+                <button
+                  type="button"
+                  class="btn-primary btn-sm"
+                  onClick={props.onRequestCloudDetails}
+                >
+                  Taking too long on this device. Continue in the cloud on redacted text?
+                </button>
+              )}
             <button type="button" class="btn-secondary btn-sm" onClick={props.onRetryRun}>
               Retry
             </button>
+            {props.neverLeaveDevice &&
+              props.failureReceipt?.route === 'on_device' &&
+              props.onTryShorterExcerpt && (
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  onClick={props.onTryShorterExcerpt}
+                >
+                  Try a shorter excerpt
+                </button>
+              )}
             {canTruncate && onTruncateAndRetry && (
               <button type="button" class="btn-secondary btn-sm" onClick={onTruncateAndRetry}>
                 Truncate to 6,000 chars &amp; run locally
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {!isGenerating && errorMessage && !result && activeReceipt && activeTab === 'receipt' && (
+        <div class="tab-content" role="tabpanel">
+          <PrivacyReceiptTab receipt={activeReceipt} syncEnabled={props.syncEnabled} />
         </div>
       )}
 

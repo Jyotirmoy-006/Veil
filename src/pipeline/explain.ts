@@ -1,5 +1,10 @@
 import { InferenceMode, type InferenceSource } from 'firebase/ai';
-import { ConsentRequiredError, type AIClient, type CloudConsentToken } from '../ai/client';
+import {
+  ConsentRequiredError,
+  hasWarmedOnDeviceSession,
+  type AIClient,
+  type CloudConsentToken,
+} from '../ai/client';
 import {
   buildExplanationPrompt,
   buildOnDeviceDetailsPrompt,
@@ -15,8 +20,12 @@ import {
   parseAndValidateOnDeviceDetails,
   type ExplanationOutput,
 } from '../ai/schemas';
-import { runWithWatchdog } from '../ai/watchdog';
-import { DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STEP_TIMEOUT_MS } from '../firebase/remoteConfig';
+import { runWithWatchdog, WatchdogError } from '../ai/watchdog';
+import {
+  DEFAULT_FIRST_TOKEN_TIMEOUT_MS,
+  DEFAULT_STEP_TIMEOUT_MS,
+  MAX_FIRST_TOKEN_TIMEOUT_MS,
+} from '../firebase/remoteConfig';
 import { loadCloudModel } from '../lib/env';
 import {
   redact,
@@ -27,10 +36,14 @@ import {
   type RedactionResult,
 } from '../redaction';
 
-export type InferencePhase = 'preparing model' | 'writing summary' | 'analyzing details';
+export type InferencePhase =
+  'preparing model' | 'Restarting on-device model…' | 'writing summary' | 'analyzing details';
 
 export interface PhaseTimingsMs {
   readonly prepareMs: number;
+  readonly sessionCreateMs?: number;
+  readonly firstTokenMs?: number | null;
+  readonly generationMs?: number;
   readonly summaryMs: number;
   readonly detailsMs: number;
 }
@@ -59,6 +72,36 @@ export interface PrivacyReceipt {
   readonly repaired: boolean;
   readonly degraded: boolean;
   readonly detailsUnavailable?: boolean;
+  readonly status?: 'success' | 'failed';
+}
+
+export function buildFailureReceipt(params: {
+  readonly prepared: PreparedRedaction;
+  readonly routingDecision: RoutingDecision;
+  readonly configSource: 'default' | 'remote';
+  readonly promptVersion: string;
+  readonly latencyMs: number;
+  readonly phaseTimingsMs?: PhaseTimingsMs;
+  readonly cloudModelName?: string;
+}): PrivacyReceipt {
+  const isCloud = params.routingDecision.route === 'cloud';
+  return {
+    route: isCloud ? 'cloud' : 'on_device',
+    backend: 'unknown',
+    modelLabel: isCloud ? (params.cloudModelName ?? loadCloudModel()) : 'Gemini Nano (on-device)',
+    latencyMs: params.latencyMs,
+    ...(params.phaseTimingsMs ? { phaseTimingsMs: params.phaseTimingsMs } : {}),
+    bytesSent: 0,
+    redactedPayloadSent: null,
+    entities: params.prepared.effectiveEntities,
+    stats: params.prepared.stats,
+    routingDecision: params.routingDecision,
+    configSource: params.configSource,
+    promptVersion: params.promptVersion,
+    repaired: false,
+    degraded: false,
+    status: 'failed',
+  };
 }
 
 export interface PipelineOutput {
@@ -113,6 +156,8 @@ export function prepareRedaction(
 const DEFAULT_EXPLANATION_LIMITATION =
   'This explanation is general information only and is not medical, legal, or financial advice.';
 
+const COLD_START_FIRST_TOKEN_MS = 45_000;
+
 async function runOnDeviceTwoStep(params: {
   readonly prepared: PreparedRedaction;
   readonly routingDecision: RoutingDecision;
@@ -122,6 +167,7 @@ async function runOnDeviceTwoStep(params: {
   readonly stepTimeoutMs: number;
   readonly onPhaseChange?: (phase: InferencePhase) => void;
   readonly onStreamChunk?: (accumulated: string) => void;
+  readonly onTimings?: (timings: PhaseTimingsMs) => void;
   readonly configSource: 'default' | 'remote';
   readonly promptVersion: string;
 }): Promise<PipelineOutput> {
@@ -130,29 +176,84 @@ async function runOnDeviceTwoStep(params: {
 
   params.onPhaseChange?.('preparing model');
   const prepareStart = performance.now();
+  const coldFirstTokenTimeoutMs = hasWarmedOnDeviceSession()
+    ? firstTokenTimeoutMs
+    : Math.min(
+        MAX_FIRST_TOKEN_TIMEOUT_MS,
+        Math.max(firstTokenTimeoutMs, COLD_START_FIRST_TOKEN_MS),
+      );
   const prepareMs = Math.round(performance.now() - prepareStart);
 
-  // Step 1: Plain-text summary streamed directly to the UI
+  let sessionCreateMs = 0;
+  let firstTokenMs: number | null = null;
+  let generationMs = 0;
+  const emitTimings = (summaryMs = 0, detailsMs = 0): PhaseTimingsMs => {
+    const t: PhaseTimingsMs = {
+      prepareMs,
+      sessionCreateMs,
+      firstTokenMs,
+      generationMs,
+      summaryMs,
+      detailsMs,
+    };
+    params.onTimings?.(t);
+    return t;
+  };
+  emitTimings();
+
+  // Step 1: Plain-text summary streamed directly to the UI (with 1x silent recovery on NO_FIRST_TOKEN)
   params.onPhaseChange?.('writing summary');
   const summaryStart = performance.now();
   const summaryPrompt = buildOnDeviceSummaryPrompt(prepared.effectiveText);
-  const summaryRes = await runWithWatchdog({
-    signal,
-    firstTokenTimeoutMs,
-    stepTimeoutMs,
-    execute: ({ signal: stepSignal, notifyFirstToken }) =>
-      aiClient.generate({
-        prompt: summaryPrompt,
-        mode: InferenceMode.ONLY_ON_DEVICE,
-        signal: stepSignal,
-        onDeviceSchema: null,
-        onChunk: (acc) => {
-          notifyFirstToken();
-          params.onStreamChunk?.(acc);
-        },
-      }),
-  });
+  const runSummaryAttempt = (timeoutMs: number) =>
+    runWithWatchdog({
+      signal,
+      firstTokenTimeoutMs: timeoutMs,
+      stepTimeoutMs,
+      execute: ({ signal: stepSignal, notifyFirstToken }) =>
+        aiClient.generate({
+          prompt: summaryPrompt,
+          mode: InferenceMode.ONLY_ON_DEVICE,
+          signal: stepSignal,
+          onDeviceSchema: null,
+          onChunk: (acc) => {
+            notifyFirstToken();
+            params.onStreamChunk?.(acc);
+          },
+        }),
+    });
+
+  let summaryRes;
+  try {
+    summaryRes = await runSummaryAttempt(coldFirstTokenTimeoutMs);
+  } catch (err) {
+    if (err instanceof WatchdogError && err.kind === 'NO_FIRST_TOKEN' && !signal?.aborted) {
+      aiClient.resetOnDeviceSession?.();
+      params.onPhaseChange?.('Restarting on-device model…');
+      try {
+        summaryRes = await runSummaryAttempt(
+          Math.min(
+            MAX_FIRST_TOKEN_TIMEOUT_MS,
+            Math.max(firstTokenTimeoutMs, COLD_START_FIRST_TOKEN_MS),
+          ),
+        );
+      } catch (retryErr) {
+        emitTimings(Math.round(performance.now() - summaryStart), 0);
+        throw retryErr;
+      }
+    } else {
+      emitTimings(Math.round(performance.now() - summaryStart), 0);
+      throw err;
+    }
+  }
+
+  if (summaryRes.timings) {
+    sessionCreateMs += summaryRes.timings.sessionCreateMs;
+    firstTokenMs = summaryRes.timings.firstTokenMs;
+    generationMs += summaryRes.timings.generationMs;
+  }
   const summaryMs = Math.round(performance.now() - summaryStart);
+  emitTimings(summaryMs, 0);
   const plainSummary = summaryRes.text.trim();
 
   // Step 2: Compact structured details (summary excluded). If this fails/times out,
@@ -173,21 +274,40 @@ async function runOnDeviceTwoStep(params: {
 
   try {
     const detailsPrompt = buildOnDeviceDetailsPrompt(prepared.effectiveText);
-    const detailsRes = await runWithWatchdog({
-      signal,
-      firstTokenTimeoutMs,
-      stepTimeoutMs,
-      execute: ({ signal: stepSignal, notifyFirstToken }) =>
-        aiClient.generate({
-          prompt: detailsPrompt,
-          mode: InferenceMode.ONLY_ON_DEVICE,
-          signal: stepSignal,
-          onDeviceSchema: ON_DEVICE_DETAILS_JSON_SCHEMA,
-          onChunk: () => {
-            notifyFirstToken();
-          },
-        }),
-    });
+    const runDetailsAttempt = () =>
+      runWithWatchdog({
+        signal,
+        firstTokenTimeoutMs,
+        stepTimeoutMs,
+        execute: ({ signal: stepSignal, notifyFirstToken }) =>
+          aiClient.generate({
+            prompt: detailsPrompt,
+            mode: InferenceMode.ONLY_ON_DEVICE,
+            signal: stepSignal,
+            onDeviceSchema: ON_DEVICE_DETAILS_JSON_SCHEMA,
+            onChunk: () => {
+              notifyFirstToken();
+            },
+          }),
+      });
+
+    let detailsRes;
+    try {
+      detailsRes = await runDetailsAttempt();
+    } catch (err) {
+      if (err instanceof WatchdogError && err.kind === 'NO_FIRST_TOKEN' && !signal?.aborted) {
+        aiClient.resetOnDeviceSession?.();
+        params.onPhaseChange?.('Restarting on-device model…');
+        detailsRes = await runDetailsAttempt();
+      } else {
+        throw err;
+      }
+    }
+
+    if (detailsRes.timings) {
+      sessionCreateMs += detailsRes.timings.sessionCreateMs;
+      generationMs += detailsRes.timings.generationMs;
+    }
 
     const firstVal = parseAndValidateOnDeviceDetails(detailsRes.text);
     if (firstVal.ok) {
@@ -210,6 +330,10 @@ async function runOnDeviceTwoStep(params: {
             },
           }),
       });
+      if (repairRes.timings) {
+        sessionCreateMs += repairRes.timings.sessionCreateMs;
+        generationMs += repairRes.timings.generationMs;
+      }
       const secondVal = parseAndValidateOnDeviceDetails(repairRes.text);
       if (secondVal.ok) {
         explanation = { ...secondVal.data, plainSummary };
@@ -225,12 +349,13 @@ async function runOnDeviceTwoStep(params: {
   }
 
   const detailsMs = Math.round(performance.now() - detailsStart);
+  const phaseTimingsMs = emitTimings(summaryMs, detailsMs);
   const receipt: PrivacyReceipt = {
     route: 'on_device',
     backend: summaryRes.backend,
     modelLabel: 'Gemini Nano (on-device)',
     latencyMs: prepareMs + summaryMs + detailsMs,
-    phaseTimingsMs: { prepareMs, summaryMs, detailsMs },
+    phaseTimingsMs,
     bytesSent: 0,
     redactedPayloadSent: null,
     entities: prepared.effectiveEntities,
@@ -241,6 +366,7 @@ async function runOnDeviceTwoStep(params: {
     repaired,
     degraded: false,
     detailsUnavailable,
+    status: 'success',
   };
 
   return { explanation, receipt };
@@ -260,6 +386,7 @@ export async function runExplanationPipeline(params: {
   readonly stepTimeoutMs?: number;
   readonly onPhaseChange?: (phase: InferencePhase) => void;
   readonly onStreamChunk?: (accumulated: string) => void;
+  readonly onTimings?: (timings: PhaseTimingsMs) => void;
   readonly cloudModelName?: string;
   readonly configSource?: 'default' | 'remote';
   readonly promptVersion?: string;
@@ -288,6 +415,7 @@ export async function runExplanationPipeline(params: {
       stepTimeoutMs,
       onPhaseChange: params.onPhaseChange,
       onStreamChunk,
+      onTimings: params.onTimings,
       configSource,
       promptVersion,
     });

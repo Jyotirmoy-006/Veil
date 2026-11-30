@@ -8,7 +8,9 @@ import {
   type AIGenerateResponse,
 } from '../../src/ai/client';
 import { decideRoute } from '../../src/ai/routing';
+import { WatchdogError } from '../../src/ai/watchdog';
 import {
+  buildFailureReceipt,
   formatReceiptForCopy,
   prepareRedaction,
   runExplanationPipeline,
@@ -271,5 +273,201 @@ describe('Explanation pipeline, consent gate, repair, and privacy receipt', () =
     const overridden = prepareRedaction(raw, new Set([assignedPlaceholder]));
     expect(overridden.effectiveText).toContain('Aarav Mehta');
     expect(overridden.effectiveEntities).toHaveLength(0);
+  });
+
+  it('silently resets session and retries on-device once on NO_FIRST_TOKEN before succeeding', async () => {
+    const prepared = prepareRedaction('Patient Name: Aarav Mehta\nHemoglobin 9.1 g/dL');
+    const decision = decideRoute({
+      redactedLength: prepared.effectiveText.length,
+      nanoState: 'available',
+      neverLeaveDevice: true,
+      isOnline: false,
+    });
+
+    const resetSpy = vi.fn();
+    let callCount = 0;
+    const client: AIClient = {
+      checkAvailability: () => Promise.resolve('available'),
+      initializeOnDevice: () => Promise.resolve(),
+      resetOnDeviceSession: resetSpy,
+      generate: (req) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return Promise.reject(
+            new WatchdogError('NO_FIRST_TOKEN', 'Model did not produce a first token within 25s.'),
+          );
+        }
+        if (callCount === 2) {
+          const text = 'Patient [NAME_1] has low hemoglobin.';
+          req.onChunk?.(text);
+          return Promise.resolve({
+            text,
+            backend: InferenceSource.ON_DEVICE,
+            latencyMs: 20,
+            timings: { sessionCreateMs: 12, firstTokenMs: 8, generationMs: 20 },
+          });
+        }
+        req.onChunk?.(VALID_ON_DEVICE_DETAILS);
+        return Promise.resolve({
+          text: VALID_ON_DEVICE_DETAILS,
+          backend: InferenceSource.ON_DEVICE,
+          latencyMs: 15,
+          timings: { sessionCreateMs: 5, firstTokenMs: 4, generationMs: 15 },
+        });
+      },
+    };
+
+    const phases: string[] = [];
+    const out = await runExplanationPipeline({
+      prepared,
+      routingDecision: decision,
+      aiClient: client,
+      onPhaseChange: (p) => phases.push(p),
+    });
+
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(phases).toContain('Restarting on-device model…');
+    expect(out.receipt.status).toBe('success');
+    expect(out.receipt.phaseTimingsMs?.sessionCreateMs).toBe(17);
+  });
+
+  it('builds a failure receipt with 0 bytes sent and current-run entities', () => {
+    const prepared = prepareRedaction('Patient Name: Aarav Mehta\nAadhaar: 2234 5678 9012');
+    const decision = decideRoute({
+      redactedLength: prepared.effectiveText.length,
+      nanoState: 'available',
+      neverLeaveDevice: false,
+      isOnline: true,
+    });
+
+    const receipt = buildFailureReceipt({
+      prepared,
+      routingDecision: decision,
+      configSource: 'default',
+      promptVersion: 'v1',
+      latencyMs: 25_000,
+      phaseTimingsMs: {
+        prepareMs: 2,
+        sessionCreateMs: 30,
+        firstTokenMs: null,
+        generationMs: 0,
+        summaryMs: 25_000,
+        detailsMs: 0,
+      },
+    });
+
+    expect(receipt.status).toBe('failed');
+    expect(receipt.bytesSent).toBe(0);
+    expect(receipt.redactedPayloadSent).toBeNull();
+    expect(receipt.entities).toEqual(prepared.effectiveEntities);
+    expect(receipt.phaseTimingsMs?.firstTokenMs).toBeNull();
+
+    const cloudPrepared = prepareRedaction('Cloud text');
+    const cloudDecision = decideRoute({
+      redactedLength: cloudPrepared.effectiveText.length,
+      nanoState: 'unavailable',
+      neverLeaveDevice: false,
+      isOnline: true,
+    });
+    const cloudReceipt = buildFailureReceipt({
+      prepared: cloudPrepared,
+      routingDecision: cloudDecision,
+      configSource: 'remote',
+      promptVersion: 'v2',
+      latencyMs: 500,
+    });
+    expect(cloudReceipt.route).toBe('cloud');
+    expect(cloudReceipt.phaseTimingsMs).toBeUndefined();
+  });
+
+  it('rethrows after Step 1 retry also times out, and rethrows non-timeout errors immediately', async () => {
+    const prepared = prepareRedaction('Patient Name: Aarav Mehta\nHemoglobin 9.1 g/dL');
+    const decision = decideRoute({
+      redactedLength: prepared.effectiveText.length,
+      nanoState: 'available',
+      neverLeaveDevice: true,
+      isOnline: false,
+    });
+
+    const resetSpy = vi.fn();
+    const doubleTimeoutClient: AIClient = {
+      checkAvailability: () => Promise.resolve('available'),
+      initializeOnDevice: () => Promise.resolve(),
+      resetOnDeviceSession: resetSpy,
+      generate: () =>
+        Promise.reject(new WatchdogError('NO_FIRST_TOKEN', 'No first token produced.')),
+    };
+
+    await expect(
+      runExplanationPipeline({
+        prepared,
+        routingDecision: decision,
+        aiClient: doubleTimeoutClient,
+      }),
+    ).rejects.toThrow('No first token produced.');
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+
+    const hardErrorClient: AIClient = {
+      checkAvailability: () => Promise.resolve('available'),
+      initializeOnDevice: () => Promise.resolve(),
+      generate: () => Promise.reject(new Error('Inference error')),
+    };
+
+    await expect(
+      runExplanationPipeline({
+        prepared,
+        routingDecision: decision,
+        aiClient: hardErrorClient,
+      }),
+    ).rejects.toThrow('Inference error');
+  });
+
+  it('silently recovers Step 2 details on NO_FIRST_TOKEN', async () => {
+    const prepared = prepareRedaction('Patient Name: Aarav Mehta\nHemoglobin 9.1 g/dL');
+    const decision = decideRoute({
+      redactedLength: prepared.effectiveText.length,
+      nanoState: 'available',
+      neverLeaveDevice: true,
+      isOnline: false,
+    });
+
+    const resetSpy = vi.fn();
+    let callCount = 0;
+    const client: AIClient = {
+      checkAvailability: () => Promise.resolve('available'),
+      initializeOnDevice: () => Promise.resolve(),
+      resetOnDeviceSession: resetSpy,
+      generate: (req) => {
+        callCount += 1;
+        if (callCount === 1) {
+          const text = 'Patient [NAME_1] has low hemoglobin.';
+          req.onChunk?.(text);
+          return Promise.resolve({
+            text,
+            backend: InferenceSource.ON_DEVICE,
+            latencyMs: 10,
+            timings: { sessionCreateMs: 5, firstTokenMs: 3, generationMs: 10 },
+          });
+        }
+        if (callCount === 2) {
+          return Promise.reject(new WatchdogError('NO_FIRST_TOKEN', 'Step 2 stalled.'));
+        }
+        req.onChunk?.(VALID_ON_DEVICE_DETAILS);
+        return Promise.resolve({
+          text: VALID_ON_DEVICE_DETAILS,
+          backend: InferenceSource.ON_DEVICE,
+          latencyMs: 12,
+          timings: { sessionCreateMs: 6, firstTokenMs: 4, generationMs: 12 },
+        });
+      },
+    };
+
+    const out = await runExplanationPipeline({
+      prepared,
+      routingDecision: decision,
+      aiClient: client,
+    });
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(out.receipt.detailsUnavailable).toBe(false);
   });
 });

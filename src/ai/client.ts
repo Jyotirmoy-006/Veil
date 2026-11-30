@@ -18,18 +18,36 @@ const ON_DEVICE_LANGUAGE_OPTIONS: LanguageModelCreateOptions = {
   expectedOutputs: [{ type: 'text', languages: ['en'] }],
 };
 
+interface ChromeLanguageModelPromptOptions {
+  readonly signal?: AbortSignal;
+  readonly responseConstraint?: Record<string, unknown>;
+}
+
 interface ChromeLanguageModelSession {
   destroy?: () => void;
-  clone?: () => Promise<ChromeLanguageModelSession>;
+  clone?: (options?: { signal?: AbortSignal }) => Promise<ChromeLanguageModelSession>;
+  promptStreaming?: (
+    prompt: string,
+    options?: ChromeLanguageModelPromptOptions,
+  ) => AsyncIterable<string>;
+  prompt?: (prompt: string, options?: ChromeLanguageModelPromptOptions) => Promise<string>;
 }
 
 interface ChromeLanguageModelFactory {
   availability?: (options?: LanguageModelCreateOptions) => Promise<string>;
-  create?: (options?: LanguageModelCreateOptions) => Promise<ChromeLanguageModelSession>;
+  create?: (
+    options?: LanguageModelCreateOptions & { signal?: AbortSignal },
+  ) => Promise<ChromeLanguageModelSession>;
 }
 
 let warmedSession: ChromeLanguageModelSession | null = null;
 let warmUpInFlight: Promise<void> | null = null;
+let activeRunSession: ChromeLanguageModelSession | null = null;
+let warmedSessionDirty = false;
+
+export function hasWarmedOnDeviceSession(): boolean {
+  return warmedSession !== null && !warmedSessionDirty;
+}
 
 /**
  * Warms up an on-device Chrome LanguageModel session in the background
@@ -60,9 +78,10 @@ export function warmUpOnDeviceSession(): void {
 }
 
 /**
- * Destroys any warmed on-device session (called on Clear session and page unload).
+ * Destroys any warmed on-device session (called on Clear session, abort/timeout, and page unload).
  */
 export function destroyWarmSession(): void {
+  warmedSessionDirty = false;
   if (warmedSession) {
     try {
       warmedSession.destroy?.();
@@ -71,6 +90,22 @@ export function destroyWarmSession(): void {
     }
     warmedSession = null;
   }
+}
+
+/**
+ * Destroys both any active in-flight on-device session and the warmed base session.
+ * Ensures a timed-out or aborted prompt can never leave a busy session behind.
+ */
+export function resetOnDeviceSession(): void {
+  if (activeRunSession) {
+    try {
+      activeRunSession.destroy?.();
+    } catch {
+      // Ignore destroy errors.
+    }
+    activeRunSession = null;
+  }
+  destroyWarmSession();
 }
 
 const CONSENT_BRAND = Symbol('CloudConsentToken');
@@ -116,16 +151,24 @@ export interface AIGenerateRequest {
   readonly onChunk?: (accumulatedText: string) => void;
 }
 
+export interface AIGenerateTimings {
+  readonly sessionCreateMs: number;
+  readonly firstTokenMs: number | null;
+  readonly generationMs: number;
+}
+
 export interface AIGenerateResponse {
   readonly text: string;
   readonly backend: InferenceSource | 'unknown';
   readonly latencyMs: number;
+  readonly timings?: AIGenerateTimings;
 }
 
 export interface AIClient {
   checkAvailability(): Promise<NanoAvailabilityState>;
   initializeOnDevice(onProgress?: (progress: number) => void): Promise<void>;
   generate(request: AIGenerateRequest): Promise<AIGenerateResponse>;
+  resetOnDeviceSession?(): void;
 }
 
 /**
@@ -157,6 +200,10 @@ export class FirebaseAIClient implements AIClient {
     await model.initializeDeviceModel(onProgress);
   }
 
+  resetOnDeviceSession(): void {
+    resetOnDeviceSession();
+  }
+
   async generate(request: AIGenerateRequest): Promise<AIGenerateResponse> {
     if (
       request.mode === InferenceMode.ONLY_IN_CLOUD &&
@@ -167,6 +214,13 @@ export class FirebaseAIClient implements AIClient {
 
     if (request.signal?.aborted) {
       throw new WatchdogError('CANCELLED', 'Run was cancelled.');
+    }
+
+    if (request.mode === InferenceMode.ONLY_ON_DEVICE) {
+      const lm = (globalThis as { LanguageModel?: ChromeLanguageModelFactory }).LanguageModel;
+      if (lm && typeof lm.create === 'function') {
+        return await this.generateWithManagedChromeSession(lm, request);
+      }
     }
 
     const ai = getAI(this.app, { backend: new GoogleAIBackend() });
@@ -191,6 +245,7 @@ export class FirebaseAIClient implements AIClient {
     });
 
     const start = performance.now();
+    let firstTokenMs: number | null = null;
     try {
       const streamResult = await model.generateContentStream(
         request.prompt,
@@ -204,6 +259,9 @@ export class FirebaseAIClient implements AIClient {
         }
         const piece = chunk.text();
         if (piece) {
+          if (firstTokenMs === null) {
+            firstTokenMs = Math.round(performance.now() - start);
+          }
           accumulated += piece;
           request.onChunk?.(accumulated);
         }
@@ -216,8 +274,12 @@ export class FirebaseAIClient implements AIClient {
         text: finalResponse.text() || accumulated,
         backend: finalResponse.inferenceSource ?? 'unknown',
         latencyMs,
+        timings: { sessionCreateMs: 0, firstTokenMs, generationMs: latencyMs },
       };
     } catch (err) {
+      if (request.mode === InferenceMode.ONLY_ON_DEVICE) {
+        resetOnDeviceSession();
+      }
       if (err instanceof WatchdogError) {
         throw err;
       }
@@ -225,6 +287,137 @@ export class FirebaseAIClient implements AIClient {
         throw new WatchdogError('CANCELLED', 'Run was cancelled.');
       }
       throw toSafeInferenceError(err, this.cloudModel);
+    }
+  }
+
+  private async generateWithManagedChromeSession(
+    lm: ChromeLanguageModelFactory,
+    request: AIGenerateRequest,
+  ): Promise<AIGenerateResponse> {
+    if (warmedSessionDirty) {
+      destroyWarmSession();
+    }
+
+    const totalStart = performance.now();
+    const sessionCreateStart = performance.now();
+    let session: ChromeLanguageModelSession | null = null;
+    const abortHandler = (): void => {
+      warmedSessionDirty = true;
+      if (session) {
+        try {
+          session.destroy?.();
+        } catch {
+          // Ignore destroy errors on abort.
+        }
+        if (activeRunSession === session) {
+          activeRunSession = null;
+        }
+      }
+    };
+    request.signal?.addEventListener('abort', abortHandler, { once: true });
+
+    try {
+      if (typeof lm.create !== 'function') {
+        throw new Error('On-device LanguageModel factory is unavailable.');
+      }
+      if (warmedSession && typeof warmedSession.clone === 'function') {
+        try {
+          session = await warmedSession.clone(
+            request.signal ? { signal: request.signal } : undefined,
+          );
+        } catch {
+          // If cloning the warmed session fails, destroy it and create a fresh one.
+          destroyWarmSession();
+          session = await lm.create({
+            ...ON_DEVICE_LANGUAGE_OPTIONS,
+            ...(request.signal ? { signal: request.signal } : {}),
+          });
+        }
+      } else {
+        destroyWarmSession();
+        session = await lm.create({
+          ...ON_DEVICE_LANGUAGE_OPTIONS,
+          ...(request.signal ? { signal: request.signal } : {}),
+        });
+      }
+
+      activeRunSession = session;
+      const sessionCreateMs = Math.round(performance.now() - sessionCreateStart);
+
+      if (request.signal?.aborted) {
+        throw new WatchdogError('CANCELLED', 'Run was cancelled.');
+      }
+
+      const genStart = performance.now();
+      let firstTokenMs: number | null = null;
+      let accumulated = '';
+
+      const promptOptions: ChromeLanguageModelPromptOptions = {
+        ...(request.signal ? { signal: request.signal } : {}),
+        ...(request.onDeviceSchema === null
+          ? {}
+          : { responseConstraint: request.onDeviceSchema ?? EXPLANATION_JSON_SCHEMA }),
+      };
+
+      if (typeof session.promptStreaming === 'function') {
+        const stream = session.promptStreaming(request.prompt, promptOptions);
+        for await (const piece of stream) {
+          if (request.signal?.aborted) {
+            throw new WatchdogError('CANCELLED', 'Run was cancelled.');
+          }
+          if (piece) {
+            if (firstTokenMs === null) {
+              firstTokenMs = Math.round(performance.now() - genStart);
+            }
+            accumulated += piece;
+            request.onChunk?.(accumulated);
+          }
+        }
+      } else if (typeof session.prompt === 'function') {
+        const full = await session.prompt(request.prompt, promptOptions);
+        if (request.signal?.aborted) {
+          throw new WatchdogError('CANCELLED', 'Run was cancelled.');
+        }
+        firstTokenMs = Math.round(performance.now() - genStart);
+        accumulated = full;
+        if (full) {
+          request.onChunk?.(full);
+        }
+      } else {
+        throw new Error('On-device LanguageModel session does not support prompt execution.');
+      }
+
+      const generationMs = Math.round(performance.now() - genStart);
+      const latencyMs = Math.round(performance.now() - totalStart);
+
+      return {
+        text: accumulated,
+        backend: 'on_device',
+        latencyMs,
+        timings: { sessionCreateMs, firstTokenMs, generationMs },
+      };
+    } catch (err) {
+      warmedSessionDirty = true;
+      destroyWarmSession();
+      if (err instanceof WatchdogError) {
+        throw err;
+      }
+      if (request.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw new WatchdogError('CANCELLED', 'Run was cancelled.');
+      }
+      throw toSafeInferenceError(err, this.cloudModel);
+    } finally {
+      request.signal?.removeEventListener('abort', abortHandler);
+      if (session) {
+        try {
+          session.destroy?.();
+        } catch {
+          // Ignore destroy errors.
+        }
+        if (activeRunSession === session) {
+          activeRunSession = null;
+        }
+      }
     }
   }
 }

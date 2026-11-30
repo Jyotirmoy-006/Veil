@@ -3,7 +3,12 @@ import type { RoutingDecision } from '../ai/routing';
 import { getDefaultRemoteConfig, type VeilRemoteConfig } from '../firebase/remoteConfig';
 import type { SyncedExplanationRecord } from '../firebase/sync';
 import type { NanoAvailabilityState } from '../lib/types';
-import type { InferencePhase, PipelineOutput, PreparedRedaction } from '../pipeline/explain';
+import type {
+  InferencePhase,
+  PipelineOutput,
+  PreparedRedaction,
+  PrivacyReceipt,
+} from '../pipeline/explain';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResultTab = 'explanation' | 'redFlags' | 'questions' | 'receipt' | 'history';
@@ -52,6 +57,7 @@ export interface VeilState {
   readonly elapsedMs: number;
   readonly streamingText: string;
   readonly result: PipelineOutput | null;
+  readonly failureReceipt: PrivacyReceipt | null;
   readonly errorMessage: string | null;
   readonly showRealValues: boolean;
   readonly activeTab: ResultTab;
@@ -80,6 +86,7 @@ const INITIAL_STATE: VeilState = {
   elapsedMs: 0,
   streamingText: '',
   result: null,
+  failureReceipt: null,
   errorMessage: null,
   showRealValues: true,
   activeTab: 'explanation',

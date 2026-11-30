@@ -61,8 +61,16 @@ export function PrivacyReceiptTab({ receipt, syncEnabled }: PrivacyReceiptTabPro
 
       <div class="metrics-grid">
         <div class="metric-card">
-          <span class="metric-label">Backend Answered</span>
-          <span class="metric-value">{receipt.backend}</span>
+          <span class="metric-label">Status</span>
+          <span class="metric-value">
+            {receipt.status === 'failed' ? 'failed or timed out' : 'success'}
+          </span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Route / Backend</span>
+          <span class="metric-value">
+            {receipt.route} ({receipt.backend})
+          </span>
         </div>
         <div class="metric-card">
           <span class="metric-label">Model</span>
@@ -82,9 +90,33 @@ export function PrivacyReceiptTab({ receipt, syncEnabled }: PrivacyReceiptTabPro
         <div class="receipt-block">
           <h4 class="subsection-title">Phase Timings (ms)</h4>
           <p class="muted-text">
-            Preparing model: <strong>{String(receipt.phaseTimingsMs.prepareMs)} ms</strong> ·
-            Writing summary: <strong>{String(receipt.phaseTimingsMs.summaryMs)} ms</strong> ·
-            Analyzing details: <strong>{String(receipt.phaseTimingsMs.detailsMs)} ms</strong>
+            Prepare: <strong>{String(receipt.phaseTimingsMs.prepareMs)} ms</strong>
+            {receipt.phaseTimingsMs.sessionCreateMs !== undefined && (
+              <>
+                {' '}
+                · Session create:{' '}
+                <strong>{String(receipt.phaseTimingsMs.sessionCreateMs)} ms</strong>
+              </>
+            )}
+            {receipt.phaseTimingsMs.firstTokenMs !== undefined && (
+              <>
+                {' '}
+                · First token:{' '}
+                <strong>
+                  {receipt.phaseTimingsMs.firstTokenMs === null
+                    ? 'none'
+                    : `${String(receipt.phaseTimingsMs.firstTokenMs)} ms`}
+                </strong>
+              </>
+            )}
+            {receipt.phaseTimingsMs.generationMs !== undefined && (
+              <>
+                {' '}
+                · Generation: <strong>{String(receipt.phaseTimingsMs.generationMs)} ms</strong>
+              </>
+            )}{' '}
+            · Summary: <strong>{String(receipt.phaseTimingsMs.summaryMs)} ms</strong> · Details:{' '}
+            <strong>{String(receipt.phaseTimingsMs.detailsMs)} ms</strong>
           </p>
         </div>
       )}
